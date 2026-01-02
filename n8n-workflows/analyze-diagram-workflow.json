@@ -1,0 +1,119 @@
+{
+  "name": "Analyze Diagram",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "analyze-diagram",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "id": "webhook-analyze",
+      "name": "Webhook - Analyze Diagram",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "analyze-diagram"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "model": "gpt-4-vision-preview",
+        "messages": {
+          "values": [
+            {
+              "type": "system",
+              "content": "You are an expert at analyzing infrastructure and network diagrams. Your task is to identify all infrastructure components visible in the diagram and provide a brief description of the overall architecture.\n\nFocus on identifying:\n- Compute resources (VMs, containers, serverless functions)\n- Networking components (VPCs, subnets, load balancers, firewalls)\n- Storage services (databases, object storage, file systems)\n- Integration services (queues, event buses, API gateways)\n- Security components (IAM, key vaults, certificates)\n\nRespond in JSON format with:\n{\n  \"resources\": [\"List of identified resources\"],\n  \"description\": \"Brief description of the architecture\"\n}"
+            },
+            {
+              "type": "user",
+              "content": "Analyze this infrastructure diagram and identify all the components visible.",
+              "imageUrls": ["data:{{ $json.diagramType }};base64,{{ $json.diagramBase64 }}"]
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 1024,
+          "temperature": 0.2
+        }
+      },
+      "id": "openai-analyze",
+      "name": "OpenAI - Quick Analysis",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1.4,
+      "position": [500, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the analysis response\nconst response = $input.first().json;\n\ntry {\n  const content = response.message.content;\n  const jsonMatch = content.match(/\\{[\\s\\S]*\\}/);\n  \n  if (jsonMatch) {\n    const parsed = JSON.parse(jsonMatch[0]);\n    return {\n      json: {\n        resources: parsed.resources || [],\n        description: parsed.description || 'Infrastructure diagram analyzed'\n      }\n    };\n  }\n  \n  return {\n    json: {\n      resources: [],\n      description: 'Could not identify specific resources'\n    }\n  };\n} catch (error) {\n  return {\n    json: {\n      resources: [],\n      description: 'Analysis failed: ' + error.message\n    }\n  };\n}"
+      },
+      "id": "parse-analysis",
+      "name": "Parse Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [750, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-analyze",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1000, 300]
+    }
+  ],
+  "connections": {
+    "Webhook - Analyze Diagram": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Quick Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Quick Analysis": {
+      "main": [
+        [
+          {
+            "node": "Parse Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Analysis": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": ["analysis", "diagram", "preview"]
+}

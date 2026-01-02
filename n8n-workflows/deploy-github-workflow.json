@@ -1,0 +1,178 @@
+{
+  "name": "Deploy to GitHub",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "deploy-github",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "id": "webhook-deploy",
+      "name": "Webhook - Deploy GitHub",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "deploy-github"
+    },
+    {
+      "parameters": {
+        "resource": "repository",
+        "operation": "create",
+        "name": "={{ $json.config.repoName }}",
+        "description": "={{ $json.config.repoDescription }}",
+        "private": "={{ $json.config.isPrivate }}",
+        "autoInit": true
+      },
+      "id": "github-create-repo",
+      "name": "GitHub - Create Repository",
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1,
+      "position": [500, 300],
+      "credentials": {
+        "githubApi": {
+          "id": "github-credentials",
+          "name": "GitHub API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare files for GitHub upload\nconst input = $input.first().json;\nconst originalData = $('Webhook - Deploy GitHub').first().json;\nconst files = originalData.files || [];\nconst config = originalData.config;\nconst provider = originalData.provider;\nconst language = originalData.language;\n\n// Get repository details from the create response\nconst repoOwner = input.owner?.login || input.full_name?.split('/')[0];\nconst repoName = input.name;\n\n// Prepare all files including GitHub Actions if enabled\nconst allFiles = [...files];\n\nif (config.createActions) {\n  // Add GitHub Actions workflow based on the infrastructure language\n  const actionsContent = generateActionsWorkflow(language, provider, config.actionsTriggers);\n  allFiles.push({\n    filename: '.github/workflows/infrastructure.yml',\n    content: actionsContent,\n    language: 'yaml'\n  });\n}\n\n// Add README.md\nconst readmeContent = generateReadme(provider, language, files);\nallFiles.push({\n  filename: 'README.md',\n  content: readmeContent,\n  language: 'markdown'\n});\n\n// Add .gitignore\nconst gitignoreContent = generateGitignore(language);\nallFiles.push({\n  filename: '.gitignore',\n  content: gitignoreContent,\n  language: 'plaintext'\n});\n\nfunction generateActionsWorkflow(lang, prov, triggers) {\n  const triggerYaml = triggers.map(t => {\n    if (t === 'push') return 'push:\\n    branches: [main]';\n    if (t === 'pull_request') return 'pull_request:\\n    branches: [main]';\n    if (t === 'manual') return 'workflow_dispatch:';\n  }).join('\\n  ');\n  \n  if (lang === 'terraform') {\n    return `name: Terraform CI/CD\n\non:\n  ${triggerYaml}\n\nenv:\n  TF_VERSION: '1.6.0'\n\njobs:\n  terraform:\n    name: Terraform\n    runs-on: ubuntu-latest\n    \n    steps:\n      - name: Checkout\n        uses: actions/checkout@v4\n\n      - name: Setup Terraform\n        uses: hashicorp/setup-terraform@v3\n        with:\n          terraform_version: \\${{ env.TF_VERSION }}\n\n      - name: Terraform Format\n        run: terraform fmt -check\n\n      - name: Terraform Init\n        run: terraform init\n\n      - name: Terraform Validate\n        run: terraform validate\n\n      - name: Terraform Plan\n        run: terraform plan -no-color\n        env:\n          # Add your cloud provider credentials as secrets\n          # AWS_ACCESS_KEY_ID: \\${{ secrets.AWS_ACCESS_KEY_ID }}\n          # AWS_SECRET_ACCESS_KEY: \\${{ secrets.AWS_SECRET_ACCESS_KEY }}\n`;\n  }\n  \n  if (lang.startsWith('pulumi')) {\n    const runtime = lang === 'pulumi-python' ? 'python' : 'nodejs';\n    return `name: Pulumi CI/CD\n\non:\n  ${triggerYaml}\n\njobs:\n  pulumi:\n    name: Pulumi\n    runs-on: ubuntu-latest\n    \n    steps:\n      - name: Checkout\n        uses: actions/checkout@v4\n\n      - name: Setup ${runtime === 'python' ? 'Python' : 'Node.js'}\n        uses: ${runtime === 'python' ? 'actions/setup-python@v4' : 'actions/setup-node@v4'}\n        with:\n          ${runtime === 'python' ? 'python-version: \"3.11\"' : 'node-version: \"20\"'}\n\n      - name: Install Dependencies\n        run: ${runtime === 'python' ? 'pip install -r requirements.txt' : 'npm install'}\n\n      - name: Pulumi Preview\n        uses: pulumi/actions@v4\n        with:\n          command: preview\n          stack-name: dev\n        env:\n          PULUMI_ACCESS_TOKEN: \\${{ secrets.PULUMI_ACCESS_TOKEN }}\n`;\n  }\n  \n  // Default workflow\n  return `name: Infrastructure CI/CD\n\non:\n  ${triggerYaml}\n\njobs:\n  validate:\n    name: Validate\n    runs-on: ubuntu-latest\n    \n    steps:\n      - name: Checkout\n        uses: actions/checkout@v4\n\n      - name: Validate Configuration\n        run: echo \"Add validation steps here\"\n`;\n}\n\nfunction generateReadme(prov, lang, codeFiles) {\n  const providerName = {\n    'aws': 'Amazon Web Services',\n    'azure': 'Microsoft Azure',\n    'gcp': 'Google Cloud Platform',\n    'digitalocean': 'DigitalOcean',\n    'linode': 'Linode'\n  }[prov] || prov;\n  \n  const langName = {\n    'terraform': 'Terraform',\n    'pulumi-typescript': 'Pulumi (TypeScript)',\n    'pulumi-python': 'Pulumi (Python)',\n    'cloudformation': 'AWS CloudFormation',\n    'cdk-typescript': 'AWS CDK (TypeScript)',\n    'bicep': 'Azure Bicep',\n    'crossplane': 'Crossplane'\n  }[lang] || lang;\n  \n  return `# Infrastructure as Code\n\nThis repository contains infrastructure code generated by InfraGen.\n\n## Overview\n\n- **Cloud Provider:** ${providerName}\n- **IaC Language:** ${langName}\n\n## Files\n\n${codeFiles.map(f => `- \\`${f.filename}\\` - ${f.language} configuration`).join('\\n')}\n\n## Getting Started\n\n### Prerequisites\n\n${lang === 'terraform' ? '- [Terraform](https://terraform.io/downloads.html) >= 1.0' : ''}\n${lang.startsWith('pulumi') ? '- [Pulumi](https://www.pulumi.com/docs/get-started/install/)' : ''}\n${lang === 'cloudformation' || lang === 'cdk-typescript' ? '- [AWS CLI](https://aws.amazon.com/cli/)' : ''}\n${lang === 'bicep' ? '- [Azure CLI](https://docs.microsoft.com/en-us/cli/azure/install-azure-cli)' : ''}\n- Cloud provider credentials configured\n\n### Usage\n\n${lang === 'terraform' ? `\\`\\`\\`bash\n# Initialize Terraform\nterraform init\n\n# Preview changes\nterraform plan\n\n# Apply changes\nterraform apply\n\\`\\`\\`` : ''}\n\n${lang.startsWith('pulumi') ? `\\`\\`\\`bash\n# Install dependencies\n${lang === 'pulumi-python' ? 'pip install -r requirements.txt' : 'npm install'}\n\n# Preview changes\npulumi preview\n\n# Deploy\npulumi up\n\\`\\`\\`` : ''}\n\n## Generated by InfraGen\n\nThis infrastructure code was automatically generated from an architecture diagram.\n`;\n}\n\nfunction generateGitignore(lang) {\n  const common = `# OS files\n.DS_Store\nThumbs.db\n\n# IDE\n.idea/\n.vscode/\n*.swp\n*.swo\n\n# Environment\n.env\n.env.local\n*.env\n\n# Secrets\n*.pem\n*.key\ncredentials.json\n`;\n\n  if (lang === 'terraform') {\n    return `${common}\n# Terraform\n.terraform/\n*.tfstate\n*.tfstate.*\n*.tfvars\ncrash.log\noverride.tf\noverride.tf.json\n*_override.tf\n*_override.tf.json\n.terraformrc\nterraform.rc\n`;\n  }\n  \n  if (lang.startsWith('pulumi')) {\n    const nodeIgnore = lang === 'pulumi-typescript' ? `\n# Node.js\nnode_modules/\nnpm-debug.log\n` : '';\n    \n    const pythonIgnore = lang === 'pulumi-python' ? `\n# Python\n__pycache__/\n*.py[cod]\nvenv/\n.venv/\n` : '';\n    \n    return `${common}\n# Pulumi\nPulumi.*.yaml\n!Pulumi.yaml\n${nodeIgnore}${pythonIgnore}`;\n  }\n  \n  return common;\n}\n\nreturn allFiles.map((file, index) => ({\n  json: {\n    file,\n    repoOwner,\n    repoName,\n    branch: config.branch || 'main',\n    index\n  }\n}));"
+      },
+      "id": "prepare-files",
+      "name": "Prepare Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [750, 300]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "create",
+        "owner": "={{ $json.repoOwner }}",
+        "repository": "={{ $json.repoName }}",
+        "filePath": "={{ $json.file.filename }}",
+        "fileContent": "={{ $json.file.content }}",
+        "commitMessage": "=Add {{ $json.file.filename }}",
+        "additionalParameters": {
+          "branch": "={{ $json.branch }}"
+        }
+      },
+      "id": "github-upload-files",
+      "name": "GitHub - Upload Files",
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1,
+      "position": [1000, 300],
+      "credentials": {
+        "githubApi": {
+          "id": "github-credentials",
+          "name": "GitHub API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aggregate results and prepare final response\nconst items = $input.all();\nconst firstItem = $('GitHub - Create Repository').first().json;\nconst config = $('Webhook - Deploy GitHub').first().json.config;\n\nconst repoUrl = firstItem.html_url;\nconst actionsUrl = config.createActions ? `${repoUrl}/actions` : null;\n\nreturn {\n  json: {\n    success: true,\n    repoUrl: repoUrl,\n    actionsUrl: actionsUrl,\n    message: `Successfully created repository and uploaded ${items.length} files`,\n    filesUploaded: items.length\n  }\n};"
+      },
+      "id": "aggregate-results",
+      "name": "Aggregate Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-deploy",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1500, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"success\": false, \"message\": \"{{ $json.message || 'Deployment failed' }}\"}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "respond-deploy-error",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [750, 500]
+    }
+  ],
+  "connections": {
+    "Webhook - Deploy GitHub": {
+      "main": [
+        [
+          {
+            "node": "GitHub - Create Repository",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GitHub - Create Repository": {
+      "main": [
+        [
+          {
+            "node": "Prepare Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Files": {
+      "main": [
+        [
+          {
+            "node": "GitHub - Upload Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GitHub - Upload Files": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Results": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": ["github", "deployment", "devops"],
+  "pinData": {}
+}
